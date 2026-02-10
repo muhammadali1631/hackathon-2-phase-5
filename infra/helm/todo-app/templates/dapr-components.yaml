@@ -1,0 +1,82 @@
+{{- if .Values.dapr.enabled }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "todo-app.fullname" . }}-dapr-components
+  labels:
+    {{- include "todo-app.labels" . | nindent 4 }}
+data:
+  kafka-pubsub.yaml: |
+    apiVersion: dapr.io/v1alpha1
+    kind: Component
+    metadata:
+      name: kafka-pubsub
+      namespace: {{ .Release.Namespace }}
+    spec:
+      type: pubsub.kafka
+      version: v1
+      metadata:
+      - name: brokers
+        value: "{{ .Values.dapr.kafka.bootstrapUrl }}:9092"
+      - name: authType
+        value: "password"
+      - name: saslUsername
+        secretKeyRef:
+          name: kafka-secrets
+          key: username
+      - name: saslPassword
+        secretKeyRef:
+          name: kafka-secrets
+          key: password
+      - name: maxMessageBytes
+        value: "1048576"
+      - name: consumerGroup
+        value: "todo-app-consumers"
+    scopes:
+    - backend-service
+    - notification-service
+    - recurring-task-service
+    - audit-service
+    - websocket-service
+
+  statestore-postgresql.yaml: |
+    apiVersion: dapr.io/v1alpha1
+    kind: Component
+    metadata:
+      name: statestore-postgresql
+      namespace: {{ .Release.Namespace }}
+    spec:
+      type: state.postgresql
+      version: v1
+      metadata:
+      - name: connectionString
+        secretKeyRef:
+          name: database-secrets
+          key: connection-string
+      - name: tableName
+        value: "dapr_state"
+      - name: metadataTableName
+        value: "dapr_state_metadata"
+      - name: timeoutInSeconds
+        value: "30"
+    scopes:
+    - backend-service
+    - audit-service
+
+  kubernetes-secrets.yaml: |
+    apiVersion: dapr.io/v1alpha1
+    kind: Component
+    metadata:
+      name: kubernetes-secrets
+      namespace: {{ .Release.Namespace }}
+    spec:
+      type: secretstores.kubernetes
+      version: v1
+      metadata: []
+    scopes:
+    - backend-service
+    - notification-service
+    - recurring-task-service
+    - audit-service
+    - websocket-service
+{{- end }}

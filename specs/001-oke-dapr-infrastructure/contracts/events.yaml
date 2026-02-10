@@ -1,0 +1,603 @@
+# Event Contracts: Oracle OKE Cloud-Native Infrastructure
+# Feature: 001-oke-dapr-infrastructure
+# Date: 2026-02-09
+
+# This file defines the contract for all events published and consumed in the system.
+# All events follow CloudEvents-inspired structure for consistency.
+
+events:
+  # ============================================================================
+  # Event: task.created
+  # ============================================================================
+  task.created:
+    description: Published when a new task is created via UI or AI chat
+    topic: task-events
+    producers:
+      - backend-service (chat-api)
+    consumers:
+      - audit-service
+      - websocket-service
+    schema:
+      type: object
+      required:
+        - event_id
+        - event_type
+        - event_version
+        - timestamp
+        - source
+        - user_id
+        - task_id
+        - data
+        - metadata
+      properties:
+        event_id:
+          type: string
+          format: uuid
+          description: Unique event identifier for idempotency
+        event_type:
+          type: string
+          enum: [task.created]
+        event_version:
+          type: string
+          example: "1.0"
+        timestamp:
+          type: string
+          format: date-time
+          description: ISO 8601 timestamp when event was created
+        source:
+          type: string
+          example: chat-api
+        user_id:
+          type: string
+          format: uuid
+          description: User who created the task
+        task_id:
+          type: string
+          format: uuid
+          description: ID of the created task
+        data:
+          type: object
+          required:
+            - task_id
+            - title
+            - description
+            - status
+            - priority
+            - tags
+            - created_at
+          properties:
+            task_id:
+              type: string
+              format: uuid
+            title:
+              type: string
+              maxLength: 200
+            description:
+              type: string
+            status:
+              type: string
+              enum: [pending]
+            priority:
+              type: string
+              enum: [low, medium, high, urgent]
+            tags:
+              type: array
+              items:
+                type: string
+                maxLength: 50
+              maxItems: 10
+            due_date:
+              type: string
+              format: date-time
+              nullable: true
+            remind_at:
+              type: string
+              format: date-time
+              nullable: true
+            recurrence_json:
+              type: object
+              nullable: true
+              properties:
+                frequency:
+                  type: string
+                  enum: [daily, weekly, monthly, custom]
+                interval:
+                  type: integer
+                  minimum: 1
+                end_date:
+                  type: string
+                  format: date-time
+            created_at:
+              type: string
+              format: date-time
+        metadata:
+          type: object
+          required:
+            - correlation_id
+          properties:
+            correlation_id:
+              type: string
+              description: Request trace ID
+            causation_id:
+              type: string
+              description: Parent event ID (optional)
+    example:
+      event_id: "550e8400-e29b-41d4-a716-446655440000"
+      event_type: "task.created"
+      event_version: "1.0"
+      timestamp: "2026-02-09T12:34:56.789Z"
+      source: "chat-api"
+      user_id: "123e4567-e89b-12d3-a456-426614174000"
+      task_id: "789e0123-e45b-67c8-d901-234567890abc"
+      data:
+        task_id: "789e0123-e45b-67c8-d901-234567890abc"
+        title: "Buy milk"
+        description: "Get 2% milk from grocery store"
+        status: "pending"
+        priority: "medium"
+        tags: ["shopping", "groceries"]
+        due_date: "2026-02-10T15:00:00Z"
+        remind_at: "2026-02-10T14:00:00Z"
+        recurrence_json: null
+        created_at: "2026-02-09T12:34:56Z"
+      metadata:
+        correlation_id: "req-abc123"
+
+  # ============================================================================
+  # Event: task.updated
+  # ============================================================================
+  task.updated:
+    description: Published when a task is modified
+    topic: task-events
+    producers:
+      - backend-service (chat-api)
+    consumers:
+      - audit-service
+      - websocket-service
+    schema:
+      type: object
+      required:
+        - event_id
+        - event_type
+        - event_version
+        - timestamp
+        - source
+        - user_id
+        - task_id
+        - data
+        - metadata
+      properties:
+        event_id:
+          type: string
+          format: uuid
+        event_type:
+          type: string
+          enum: [task.updated]
+        event_version:
+          type: string
+          example: "1.0"
+        timestamp:
+          type: string
+          format: date-time
+        source:
+          type: string
+          example: chat-api
+        user_id:
+          type: string
+          format: uuid
+        task_id:
+          type: string
+          format: uuid
+        data:
+          type: object
+          required:
+            - task_id
+            - changes
+            - previous_values
+            - updated_at
+          properties:
+            task_id:
+              type: string
+              format: uuid
+            changes:
+              type: object
+              description: Only changed fields
+              additionalProperties: true
+            previous_values:
+              type: object
+              description: Previous values for audit
+              additionalProperties: true
+            updated_at:
+              type: string
+              format: date-time
+        metadata:
+          type: object
+          required:
+            - correlation_id
+          properties:
+            correlation_id:
+              type: string
+            causation_id:
+              type: string
+    example:
+      event_id: "660e9500-f30c-52e5-b827-557766551111"
+      event_type: "task.updated"
+      event_version: "1.0"
+      timestamp: "2026-02-09T13:00:00.000Z"
+      source: "chat-api"
+      user_id: "123e4567-e89b-12d3-a456-426614174000"
+      task_id: "789e0123-e45b-67c8-d901-234567890abc"
+      data:
+        task_id: "789e0123-e45b-67c8-d901-234567890abc"
+        changes:
+          status: "in_progress"
+          priority: "high"
+        previous_values:
+          status: "pending"
+          priority: "medium"
+        updated_at: "2026-02-09T13:00:00Z"
+      metadata:
+        correlation_id: "req-def456"
+
+  # ============================================================================
+  # Event: task.completed
+  # ============================================================================
+  task.completed:
+    description: Published when a task status changes to completed
+    topic: task-events
+    producers:
+      - backend-service (chat-api)
+    consumers:
+      - recurring-task-service
+      - audit-service
+      - websocket-service
+    schema:
+      type: object
+      required:
+        - event_id
+        - event_type
+        - event_version
+        - timestamp
+        - source
+        - user_id
+        - task_id
+        - data
+        - metadata
+      properties:
+        event_id:
+          type: string
+          format: uuid
+        event_type:
+          type: string
+          enum: [task.completed]
+        event_version:
+          type: string
+          example: "1.0"
+        timestamp:
+          type: string
+          format: date-time
+        source:
+          type: string
+          example: chat-api
+        user_id:
+          type: string
+          format: uuid
+        task_id:
+          type: string
+          format: uuid
+        data:
+          type: object
+          required:
+            - task_id
+            - completed_at
+            - task_title
+          properties:
+            task_id:
+              type: string
+              format: uuid
+            completed_at:
+              type: string
+              format: date-time
+            recurrence_json:
+              type: object
+              nullable: true
+              description: If present, recurring-task-service creates next occurrence
+            task_title:
+              type: string
+              description: For notification purposes
+        metadata:
+          type: object
+          required:
+            - correlation_id
+          properties:
+            correlation_id:
+              type: string
+            causation_id:
+              type: string
+    example:
+      event_id: "770ea611-041d-63f6-c938-668877662222"
+      event_type: "task.completed"
+      event_version: "1.0"
+      timestamp: "2026-02-09T14:00:00.000Z"
+      source: "chat-api"
+      user_id: "123e4567-e89b-12d3-a456-426614174000"
+      task_id: "789e0123-e45b-67c8-d901-234567890abc"
+      data:
+        task_id: "789e0123-e45b-67c8-d901-234567890abc"
+        completed_at: "2026-02-09T14:00:00Z"
+        recurrence_json:
+          frequency: "daily"
+          interval: 1
+        task_title: "Buy milk"
+      metadata:
+        correlation_id: "req-ghi789"
+
+  # ============================================================================
+  # Event: task.deleted
+  # ============================================================================
+  task.deleted:
+    description: Published when a task is permanently deleted
+    topic: task-events
+    producers:
+      - backend-service (chat-api)
+    consumers:
+      - audit-service
+      - websocket-service
+    schema:
+      type: object
+      required:
+        - event_id
+        - event_type
+        - event_version
+        - timestamp
+        - source
+        - user_id
+        - task_id
+        - data
+        - metadata
+      properties:
+        event_id:
+          type: string
+          format: uuid
+        event_type:
+          type: string
+          enum: [task.deleted]
+        event_version:
+          type: string
+          example: "1.0"
+        timestamp:
+          type: string
+          format: date-time
+        source:
+          type: string
+          example: chat-api
+        user_id:
+          type: string
+          format: uuid
+        task_id:
+          type: string
+          format: uuid
+        data:
+          type: object
+          required:
+            - task_id
+            - deleted_at
+            - task_snapshot
+          properties:
+            task_id:
+              type: string
+              format: uuid
+            deleted_at:
+              type: string
+              format: date-time
+            task_snapshot:
+              type: object
+              description: Full task data for audit trail
+              properties:
+                title:
+                  type: string
+                description:
+                  type: string
+                status:
+                  type: string
+                priority:
+                  type: string
+                tags:
+                  type: array
+                  items:
+                    type: string
+                due_date:
+                  type: string
+                  format: date-time
+                  nullable: true
+                created_at:
+                  type: string
+                  format: date-time
+        metadata:
+          type: object
+          required:
+            - correlation_id
+          properties:
+            correlation_id:
+              type: string
+            causation_id:
+              type: string
+    example:
+      event_id: "880eb722-152e-74g7-d049-779988773333"
+      event_type: "task.deleted"
+      event_version: "1.0"
+      timestamp: "2026-02-09T15:00:00.000Z"
+      source: "chat-api"
+      user_id: "123e4567-e89b-12d3-a456-426614174000"
+      task_id: "789e0123-e45b-67c8-d901-234567890abc"
+      data:
+        task_id: "789e0123-e45b-67c8-d901-234567890abc"
+        deleted_at: "2026-02-09T15:00:00Z"
+        task_snapshot:
+          title: "Buy milk"
+          description: "Get 2% milk from grocery store"
+          status: "completed"
+          priority: "medium"
+          tags: ["shopping", "groceries"]
+          due_date: "2026-02-10T15:00:00Z"
+          created_at: "2026-02-09T12:34:56Z"
+      metadata:
+        correlation_id: "req-jkl012"
+
+  # ============================================================================
+  # Event: reminder.due
+  # ============================================================================
+  reminder.due:
+    description: Published by Dapr Jobs API callback when scheduled reminder is due
+    topic: reminders
+    producers:
+      - backend-service (via Dapr Jobs callback)
+    consumers:
+      - notification-service
+    schema:
+      type: object
+      required:
+        - event_id
+        - event_type
+        - event_version
+        - timestamp
+        - source
+        - user_id
+        - task_id
+        - data
+        - metadata
+      properties:
+        event_id:
+          type: string
+          format: uuid
+        event_type:
+          type: string
+          enum: [reminder.due]
+        event_version:
+          type: string
+          example: "1.0"
+        timestamp:
+          type: string
+          format: date-time
+        source:
+          type: string
+          example: dapr-scheduler
+        user_id:
+          type: string
+          format: uuid
+        task_id:
+          type: string
+          format: uuid
+        data:
+          type: object
+          required:
+            - task_id
+            - task_title
+            - task_description
+            - due_date
+            - user_id
+            - reminder_job_id
+          properties:
+            task_id:
+              type: string
+              format: uuid
+            task_title:
+              type: string
+            task_description:
+              type: string
+            due_date:
+              type: string
+              format: date-time
+            user_id:
+              type: string
+              format: uuid
+            reminder_job_id:
+              type: string
+              description: Dapr job ID for tracking
+        metadata:
+          type: object
+          required:
+            - correlation_id
+          properties:
+            correlation_id:
+              type: string
+            causation_id:
+              type: string
+    example:
+      event_id: "990ec833-263f-85h8-e150-880099884444"
+      event_type: "reminder.due"
+      event_version: "1.0"
+      timestamp: "2026-02-10T14:00:00.000Z"
+      source: "dapr-scheduler"
+      user_id: "123e4567-e89b-12d3-a456-426614174000"
+      task_id: "789e0123-e45b-67c8-d901-234567890abc"
+      data:
+        task_id: "789e0123-e45b-67c8-d901-234567890abc"
+        task_title: "Buy milk"
+        task_description: "Get 2% milk from grocery store"
+        due_date: "2026-02-10T15:00:00Z"
+        user_id: "123e4567-e89b-12d3-a456-426614174000"
+        reminder_job_id: "reminder-789e0123-e45b-67c8-d901-234567890abc"
+      metadata:
+        correlation_id: "job-mno345"
+
+# ============================================================================
+# Kafka Topics Configuration
+# ============================================================================
+topics:
+  task-events:
+    description: All task CRUD operations
+    partitions: 3
+    replication_factor: 1  # Redpanda Cloud manages replication
+    retention_ms: 604800000  # 7 days
+    events:
+      - task.created
+      - task.updated
+      - task.completed
+      - task.deleted
+
+  reminders:
+    description: Reminder due notifications
+    partitions: 1
+    replication_factor: 1
+    retention_ms: 86400000  # 1 day
+    events:
+      - reminder.due
+
+  task-updates:
+    description: Real-time task updates for WebSocket broadcasting
+    partitions: 3
+    replication_factor: 1
+    retention_ms: 3600000  # 1 hour (short retention for real-time updates)
+    events:
+      - task.created
+      - task.updated
+      - task.completed
+      - task.deleted
+
+# ============================================================================
+# Idempotency Strategy
+# ============================================================================
+idempotency:
+  mechanism: event_id deduplication
+  storage: Dapr State Store (PostgreSQL)
+  ttl: 86400  # 24 hours
+  pattern: |
+    1. Consumer receives event
+    2. Check if event_id exists in state store
+    3. If exists: Skip processing (duplicate)
+    4. If not exists: Process event and store event_id with TTL
+
+# ============================================================================
+# Error Handling
+# ============================================================================
+error_handling:
+  retry_policy:
+    max_attempts: 3
+    backoff: exponential
+    initial_interval: 1s
+    max_interval: 60s
+  dead_letter_queue:
+    enabled: true
+    topic_suffix: .dlq
+    retention_ms: 2592000000  # 30 days

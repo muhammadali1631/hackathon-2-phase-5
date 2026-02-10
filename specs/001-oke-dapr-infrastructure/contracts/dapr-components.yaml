@@ -1,0 +1,461 @@
+# Dapr Components Specification
+# Feature: 001-oke-dapr-infrastructure
+# Date: 2026-02-09
+
+# This file defines the specifications for all Dapr components used in the system.
+# These specifications will be implemented as Kubernetes Custom Resources.
+
+components:
+  # ============================================================================
+  # Component: Kafka Pub/Sub
+  # ============================================================================
+  kafka-pubsub:
+    name: kafka-pubsub
+    type: pubsub.kafka
+    version: v1
+    description: Event streaming backbone using Redpanda Cloud serverless
+
+    metadata:
+      brokers:
+        description: Redpanda Cloud bootstrap servers
+        value: "${REDPANDA_BOOTSTRAP_URL}:9092"
+        example: "seed-abc123.cloud.redpanda.com:9092"
+
+      authType:
+        description: Authentication mechanism
+        value: "password"
+        required: true
+
+      saslUsername:
+        description: SASL username for Redpanda authentication
+        source: secretKeyRef
+        secret_name: kafka-secrets
+        secret_key: username
+
+      saslPassword:
+        description: SASL password for Redpanda authentication
+        source: secretKeyRef
+        secret_name: kafka-secrets
+        secret_key: password
+
+      maxMessageBytes:
+        description: Maximum message size in bytes
+        value: "1048576"  # 1MB
+
+      consumerGroup:
+        description: Consumer group ID for all consumers
+        value: "todo-app-consumers"
+
+    scopes:
+      - backend-service
+      - notification-service
+      - recurring-task-service
+      - audit-service
+      - websocket-service
+
+    kubernetes_manifest: |
+      apiVersion: dapr.io/v1alpha1
+      kind: Component
+      metadata:
+        name: kafka-pubsub
+        namespace: default
+      spec:
+        type: pubsub.kafka
+        version: v1
+        metadata:
+        - name: brokers
+          value: "seed-abc123.cloud.redpanda.com:9092"
+        - name: authType
+          value: "password"
+        - name: saslUsername
+          secretKeyRef:
+            name: kafka-secrets
+            key: username
+        - name: saslPassword
+          secretKeyRef:
+            name: kafka-secrets
+            key: password
+        - name: maxMessageBytes
+          value: "1048576"
+        - name: consumerGroup
+          value: "todo-app-consumers"
+
+  # ============================================================================
+  # Component: PostgreSQL State Store
+  # ============================================================================
+  statestore-postgresql:
+    name: statestore-postgresql
+    type: state.postgresql
+    version: v1
+    description: State management using Neon PostgreSQL for conversation caching and event deduplication
+
+    metadata:
+      connectionString:
+        description: PostgreSQL connection string
+        source: secretKeyRef
+        secret_name: database-secrets
+        secret_key: connection-string
+        example: "host=ep-xxx.neon.tech user=xxx password=xxx dbname=xxx sslmode=require"
+
+      tableName:
+        description: Table name for Dapr state
+        value: "dapr_state"
+
+      metadataTableName:
+        description: Table name for Dapr state metadata
+        value: "dapr_state_metadata"
+
+      timeoutInSeconds:
+        description: Timeout for state operations
+        value: "30"
+
+    scopes:
+      - backend-service
+      - audit-service
+
+    kubernetes_manifest: |
+      apiVersion: dapr.io/v1alpha1
+      kind: Component
+      metadata:
+        name: statestore-postgresql
+        namespace: default
+      spec:
+        type: state.postgresql
+        version: v1
+        metadata:
+        - name: connectionString
+          secretKeyRef:
+            name: database-secrets
+            key: connection-string
+        - name: tableName
+          value: "dapr_state"
+        - name: metadataTableName
+          value: "dapr_state_metadata"
+        - name: timeoutInSeconds
+          value: "30"
+
+  # ============================================================================
+  # Component: Kubernetes Secrets Store
+  # ============================================================================
+  kubernetes-secrets:
+    name: kubernetes-secrets
+    type: secretstores.kubernetes
+    version: v1
+    description: Secure access to Kubernetes Secrets via Dapr abstraction
+
+    metadata:
+      # No additional metadata required - uses in-cluster Kubernetes API
+
+    scopes:
+      - backend-service
+      - notification-service
+      - recurring-task-service
+      - audit-service
+      - websocket-service
+
+    secrets_managed:
+      - name: COHERE_API_KEY
+        description: Cohere API key for AI chatbot
+        kubernetes_secret: app-secrets
+        key: cohere-api-key
+
+      - name: JWT_SECRET
+        description: Secret for JWT token signing/verification
+        kubernetes_secret: app-secrets
+        key: jwt-secret
+
+      - name: DATABASE_URL
+        description: Neon PostgreSQL connection string
+        kubernetes_secret: database-secrets
+        key: connection-string
+
+      - name: KAFKA_USERNAME
+        description: Redpanda SASL username
+        kubernetes_secret: kafka-secrets
+        key: username
+
+      - name: KAFKA_PASSWORD
+        description: Redpanda SASL password
+        kubernetes_secret: kafka-secrets
+        key: password
+
+    access_pattern: |
+      GET http://localhost:3500/v1.0/secrets/kubernetes-secrets/{secret-key}
+
+      Example:
+      GET http://localhost:3500/v1.0/secrets/kubernetes-secrets/COHERE_API_KEY
+
+      Response:
+      {
+        "COHERE_API_KEY": "actual-secret-value"
+      }
+
+    kubernetes_manifest: |
+      apiVersion: dapr.io/v1alpha1
+      kind: Component
+      metadata:
+        name: kubernetes-secrets
+        namespace: default
+      spec:
+        type: secretstores.kubernetes
+        version: v1
+        metadata: []
+
+  # ============================================================================
+  # Component: Scheduler (Jobs API)
+  # ============================================================================
+  scheduler-jobs:
+    name: scheduler-jobs
+    type: built-in
+    version: v1.0-alpha1
+    description: Dapr Jobs API for exact-time reminder scheduling
+
+    notes: |
+      - No separate component YAML required (built-in Dapr capability)
+      - Access via Dapr HTTP API
+      - Jobs persisted in Dapr control plane
+      - Survives pod restarts
+
+    api_endpoint: |
+      POST http://localhost:3500/v1.0-alpha1/jobs/{jobName}
+
+    job_specification:
+      jobName:
+        description: Unique job identifier
+        example: "reminder-789e0123-e45b-67c8-d901-234567890abc"
+
+      schedule:
+        description: Cron expression or one-time schedule
+        example: "@every 1s"
+
+      repeats:
+        description: Number of times to repeat (1 for one-time jobs)
+        value: 1
+
+      dueTime:
+        description: ISO 8601 timestamp when job should execute
+        example: "2026-02-10T14:00:00Z"
+
+      data:
+        description: Payload passed to callback
+        example:
+          task_id: "789e0123-e45b-67c8-d901-234567890abc"
+          user_id: "123e4567-e89b-12d3-a456-426614174000"
+
+      callback:
+        description: HTTP callback configuration
+        properties:
+          method: "POST"
+          url: "http://backend-service:8000/api/reminders/callback"
+
+    usage_example: |
+      # Schedule a reminder for a task
+      curl -X POST http://localhost:3500/v1.0-alpha1/jobs/reminder-task-123 \
+        -H "Content-Type: application/json" \
+        -d '{
+          "schedule": "@every 1s",
+          "repeats": 1,
+          "dueTime": "2026-02-10T14:00:00Z",
+          "data": {
+            "task_id": "789e0123-e45b-67c8-d901-234567890abc",
+            "user_id": "123e4567-e89b-12d3-a456-426614174000"
+          },
+          "callback": {
+            "method": "POST",
+            "url": "http://backend-service:8000/api/reminders/callback"
+          }
+        }'
+
+# ============================================================================
+# Dapr Sidecar Configuration
+# ============================================================================
+sidecar_configuration:
+  common_annotations:
+    dapr.io/enabled:
+      description: Enable Dapr sidecar injection
+      value: "true"
+
+    dapr.io/app-id:
+      description: Unique application identifier
+      examples:
+        - "backend-service"
+        - "notification-service"
+        - "recurring-task-service"
+        - "audit-service"
+        - "websocket-service"
+
+    dapr.io/app-port:
+      description: Port where application listens
+      examples:
+        - "8000"  # FastAPI default
+        - "3000"  # Next.js default
+
+    dapr.io/enable-api-logging:
+      description: Enable Dapr API logging for debugging
+      value: "true"
+
+    dapr.io/log-level:
+      description: Dapr sidecar log level
+      value: "info"
+      options: ["debug", "info", "warn", "error"]
+
+    dapr.io/sidecar-cpu-request:
+      description: CPU request for Dapr sidecar
+      value: "100m"
+
+    dapr.io/sidecar-memory-request:
+      description: Memory request for Dapr sidecar
+      value: "64Mi"
+
+    dapr.io/sidecar-cpu-limit:
+      description: CPU limit for Dapr sidecar
+      value: "200m"
+
+    dapr.io/sidecar-memory-limit:
+      description: Memory limit for Dapr sidecar
+      value: "128Mi"
+
+  per_service_configuration:
+    backend-service:
+      dapr.io/app-id: "backend-service"
+      dapr.io/app-port: "8000"
+      dapr.io/enable-api-logging: "true"
+      dapr.io/log-level: "info"
+
+    notification-service:
+      dapr.io/app-id: "notification-service"
+      dapr.io/app-port: "8000"
+      dapr.io/enable-api-logging: "true"
+      dapr.io/log-level: "info"
+
+    recurring-task-service:
+      dapr.io/app-id: "recurring-task-service"
+      dapr.io/app-port: "8000"
+      dapr.io/enable-api-logging: "true"
+      dapr.io/log-level: "info"
+
+    audit-service:
+      dapr.io/app-id: "audit-service"
+      dapr.io/app-port: "8000"
+      dapr.io/enable-api-logging: "true"
+      dapr.io/log-level: "info"
+
+    websocket-service:
+      dapr.io/app-id: "websocket-service"
+      dapr.io/app-port: "8000"
+      dapr.io/enable-api-logging: "true"
+      dapr.io/log-level: "info"
+
+    frontend:
+      dapr.io/app-id: "frontend"
+      dapr.io/app-port: "3000"
+      dapr.io/enable-api-logging: "true"
+      dapr.io/log-level: "info"
+
+# ============================================================================
+# Kubernetes Secrets Required
+# ============================================================================
+kubernetes_secrets:
+  app-secrets:
+    type: Opaque
+    data:
+      cohere-api-key: "<base64-encoded-value>"
+      jwt-secret: "<base64-encoded-value>"
+
+    creation_command: |
+      kubectl create secret generic app-secrets \
+        --from-literal=cohere-api-key="${COHERE_API_KEY}" \
+        --from-literal=jwt-secret="${JWT_SECRET}" \
+        --namespace=default
+
+  database-secrets:
+    type: Opaque
+    data:
+      connection-string: "<base64-encoded-value>"
+
+    creation_command: |
+      kubectl create secret generic database-secrets \
+        --from-literal=connection-string="${DATABASE_URL}" \
+        --namespace=default
+
+  kafka-secrets:
+    type: Opaque
+    data:
+      username: "<base64-encoded-value>"
+      password: "<base64-encoded-value>"
+
+    creation_command: |
+      kubectl create secret generic kafka-secrets \
+        --from-literal=username="${KAFKA_USERNAME}" \
+        --from-literal=password="${KAFKA_PASSWORD}" \
+        --namespace=default
+
+# ============================================================================
+# Deployment Order
+# ============================================================================
+deployment_order:
+  1_secrets:
+    description: Create Kubernetes Secrets first
+    commands:
+      - kubectl create secret generic app-secrets ...
+      - kubectl create secret generic database-secrets ...
+      - kubectl create secret generic kafka-secrets ...
+
+  2_dapr_components:
+    description: Deploy Dapr components
+    commands:
+      - kubectl apply -f infra/dapr-components/kafka-pubsub.yaml
+      - kubectl apply -f infra/dapr-components/statestore-postgresql.yaml
+      - kubectl apply -f infra/dapr-components/kubernetes-secrets.yaml
+
+  3_verify_components:
+    description: Verify Dapr components are loaded
+    commands:
+      - kubectl get components
+      - dapr components -k
+
+  4_deploy_application:
+    description: Deploy application with Helm
+    commands:
+      - helm upgrade --install todo-app ./infra/helm/todo-app --values values-oke.yaml
+
+  5_verify_deployment:
+    description: Verify all pods are running with Dapr sidecars
+    commands:
+      - kubectl get pods
+      - kubectl logs <pod-name> -c daprd  # Check Dapr sidecar logs
+
+# ============================================================================
+# Troubleshooting
+# ============================================================================
+troubleshooting:
+  component_not_loaded:
+    symptom: "Component not found" errors in Dapr sidecar logs
+    checks:
+      - kubectl get components
+      - kubectl describe component <component-name>
+      - Check component YAML syntax
+      - Verify secrets exist: kubectl get secrets
+
+  secret_not_found:
+    symptom: "Secret not found" errors in component logs
+    checks:
+      - kubectl get secret <secret-name>
+      - kubectl describe secret <secret-name>
+      - Verify secret keys match component configuration
+
+  kafka_connection_failed:
+    symptom: "Failed to connect to Kafka" in Dapr logs
+    checks:
+      - Verify Redpanda bootstrap URL is correct
+      - Check SASL credentials are valid
+      - Test connectivity: telnet <bootstrap-url> 9092
+      - Check network policies allow outbound connections
+
+  state_store_connection_failed:
+    symptom: "Failed to connect to PostgreSQL" in Dapr logs
+    checks:
+      - Verify DATABASE_URL is correct
+      - Check PostgreSQL is accessible from cluster
+      - Test connection: psql <connection-string>
+      - Verify SSL mode is correct (sslmode=require for Neon)

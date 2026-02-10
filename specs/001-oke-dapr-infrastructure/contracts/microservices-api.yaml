@@ -1,0 +1,602 @@
+# Microservices API Contracts
+# Feature: 001-oke-dapr-infrastructure
+# Date: 2026-02-09
+
+# This file defines the API contracts for all microservices in the system.
+# These are internal APIs used for health checks, callbacks, and service-to-service communication.
+
+services:
+  # ============================================================================
+  # Service: Backend (Chat API)
+  # ============================================================================
+  backend-service:
+    name: backend-service
+    description: Main FastAPI service handling AI chatbot, task CRUD, authentication
+    base_url: http://backend-service:8000
+    dapr_app_id: backend-service
+
+    endpoints:
+      # Health and readiness
+      GET /health:
+        description: Health check endpoint for Kubernetes liveness probe
+        responses:
+          200:
+            description: Service is healthy
+            schema:
+              type: object
+              properties:
+                status:
+                  type: string
+                  example: "healthy"
+                timestamp:
+                  type: string
+                  format: date-time
+
+      GET /ready:
+        description: Readiness check endpoint for Kubernetes readiness probe
+        responses:
+          200:
+            description: Service is ready to accept traffic
+            schema:
+              type: object
+              properties:
+                status:
+                  type: string
+                  example: "ready"
+                database:
+                  type: string
+                  example: "connected"
+                dapr:
+                  type: string
+                  example: "connected"
+
+      # Dapr Jobs API callback
+      POST /api/reminders/callback:
+        description: Callback endpoint invoked by Dapr Jobs API when reminder is due
+        request_body:
+          type: object
+          properties:
+            task_id:
+              type: string
+              format: uuid
+            user_id:
+              type: string
+              format: uuid
+        responses:
+          200:
+            description: Reminder processed successfully
+            schema:
+              type: object
+              properties:
+                status:
+                  type: string
+                  example: "processed"
+                event_id:
+                  type: string
+                  format: uuid
+                  description: ID of published reminder.due event
+          400:
+            description: Invalid request body
+          404:
+            description: Task not found
+          500:
+            description: Internal server error
+
+      # Dapr Pub/Sub integration (internal)
+      POST /dapr/publish:
+        description: Internal endpoint for publishing events via Dapr
+        note: Not exposed externally, used by application code
+        request_body:
+          type: object
+          properties:
+            pubsubname:
+              type: string
+              example: "kafka-pubsub"
+            topic:
+              type: string
+              example: "task-events"
+            data:
+              type: object
+              description: Event payload
+        responses:
+          200:
+            description: Event published successfully
+
+  # ============================================================================
+  # Service: Notification Service
+  # ============================================================================
+  notification-service:
+    name: notification-service
+    description: Consumes reminder.due events and sends notifications
+    base_url: http://notification-service:8000
+    dapr_app_id: notification-service
+
+    endpoints:
+      GET /health:
+        description: Health check endpoint
+        responses:
+          200:
+            description: Service is healthy
+            schema:
+              type: object
+              properties:
+                status:
+                  type: string
+                  example: "healthy"
+
+      GET /ready:
+        description: Readiness check endpoint
+        responses:
+          200:
+            description: Service is ready
+            schema:
+              type: object
+              properties:
+                status:
+                  type: string
+                  example: "ready"
+                dapr:
+                  type: string
+                  example: "connected"
+
+      # Dapr Pub/Sub subscription endpoint
+      GET /dapr/subscribe:
+        description: Dapr subscription endpoint (auto-discovered by Dapr)
+        responses:
+          200:
+            description: Subscription configuration
+            schema:
+              type: array
+              items:
+                type: object
+                properties:
+                  pubsubname:
+                    type: string
+                    example: "kafka-pubsub"
+                  topic:
+                    type: string
+                    example: "reminders"
+                  route:
+                    type: string
+                    example: "/events/reminder-due"
+
+      POST /events/reminder-due:
+        description: Event handler for reminder.due events
+        request_body:
+          type: object
+          properties:
+            id:
+              type: string
+              description: Dapr CloudEvent ID
+            source:
+              type: string
+            type:
+              type: string
+              example: "reminder.due"
+            data:
+              type: object
+              description: Event payload (reminder.due schema)
+        responses:
+          200:
+            description: Event processed successfully
+            schema:
+              type: object
+              properties:
+                status:
+                  type: string
+                  example: "success"
+          400:
+            description: Invalid event payload
+          500:
+            description: Processing failed (will be retried by Dapr)
+
+    event_subscriptions:
+      - pubsubname: kafka-pubsub
+        topic: reminders
+        route: /events/reminder-due
+
+  # ============================================================================
+  # Service: Recurring Task Service
+  # ============================================================================
+  recurring-task-service:
+    name: recurring-task-service
+    description: Consumes task.completed events and creates next occurrence for recurring tasks
+    base_url: http://recurring-task-service:8000
+    dapr_app_id: recurring-task-service
+
+    endpoints:
+      GET /health:
+        description: Health check endpoint
+        responses:
+          200:
+            description: Service is healthy
+
+      GET /ready:
+        description: Readiness check endpoint
+        responses:
+          200:
+            description: Service is ready
+
+      GET /dapr/subscribe:
+        description: Dapr subscription endpoint
+        responses:
+          200:
+            description: Subscription configuration
+            schema:
+              type: array
+              items:
+                type: object
+                properties:
+                  pubsubname:
+                    type: string
+                    example: "kafka-pubsub"
+                  topic:
+                    type: string
+                    example: "task-events"
+                  route:
+                    type: string
+                    example: "/events/task-completed"
+
+      POST /events/task-completed:
+        description: Event handler for task.completed events
+        request_body:
+          type: object
+          properties:
+            data:
+              type: object
+              description: Event payload (task.completed schema)
+        responses:
+          200:
+            description: Event processed, next occurrence created if recurring
+            schema:
+              type: object
+              properties:
+                status:
+                  type: string
+                  example: "success"
+                next_task_id:
+                  type: string
+                  format: uuid
+                  description: ID of created next occurrence (if recurring)
+          400:
+            description: Invalid event payload
+          500:
+            description: Processing failed
+
+    event_subscriptions:
+      - pubsubname: kafka-pubsub
+        topic: task-events
+        route: /events/task-completed
+        metadata:
+          rawPayload: "false"
+
+  # ============================================================================
+  # Service: Audit Service
+  # ============================================================================
+  audit-service:
+    name: audit-service
+    description: Consumes all task events and logs to audit database
+    base_url: http://audit-service:8000
+    dapr_app_id: audit-service
+
+    endpoints:
+      GET /health:
+        description: Health check endpoint
+        responses:
+          200:
+            description: Service is healthy
+
+      GET /ready:
+        description: Readiness check endpoint
+        responses:
+          200:
+            description: Service is ready
+
+      GET /dapr/subscribe:
+        description: Dapr subscription endpoint
+        responses:
+          200:
+            description: Subscription configuration
+            schema:
+              type: array
+              items:
+                type: object
+                properties:
+                  pubsubname:
+                    type: string
+                    example: "kafka-pubsub"
+                  topic:
+                    type: string
+                    example: "task-events"
+                  route:
+                    type: string
+                    example: "/events/task-event"
+
+      POST /events/task-event:
+        description: Event handler for all task events
+        request_body:
+          type: object
+          properties:
+            data:
+              type: object
+              description: Event payload (any task event schema)
+        responses:
+          200:
+            description: Event logged successfully
+            schema:
+              type: object
+              properties:
+                status:
+                  type: string
+                  example: "logged"
+                audit_id:
+                  type: string
+                  format: uuid
+          500:
+            description: Logging failed
+
+    event_subscriptions:
+      - pubsubname: kafka-pubsub
+        topic: task-events
+        route: /events/task-event
+
+  # ============================================================================
+  # Service: WebSocket Service
+  # ============================================================================
+  websocket-service:
+    name: websocket-service
+    description: Consumes task-updates events and broadcasts to WebSocket clients
+    base_url: http://websocket-service:8000
+    dapr_app_id: websocket-service
+
+    endpoints:
+      GET /health:
+        description: Health check endpoint
+        responses:
+          200:
+            description: Service is healthy
+
+      GET /ready:
+        description: Readiness check endpoint
+        responses:
+          200:
+            description: Service is ready
+
+      GET /ws:
+        description: WebSocket endpoint for real-time updates
+        protocol: WebSocket
+        authentication: JWT token in query parameter or header
+        messages:
+          client_to_server:
+            subscribe:
+              type: object
+              properties:
+                action:
+                  type: string
+                  example: "subscribe"
+                user_id:
+                  type: string
+                  format: uuid
+          server_to_client:
+            task_update:
+              type: object
+              properties:
+                type:
+                  type: string
+                  example: "task.created"
+                data:
+                  type: object
+                  description: Event payload
+
+      GET /dapr/subscribe:
+        description: Dapr subscription endpoint
+        responses:
+          200:
+            description: Subscription configuration
+            schema:
+              type: array
+              items:
+                type: object
+                properties:
+                  pubsubname:
+                    type: string
+                    example: "kafka-pubsub"
+                  topic:
+                    type: string
+                    example: "task-updates"
+                  route:
+                    type: string
+                    example: "/events/task-update"
+
+      POST /events/task-update:
+        description: Event handler for task-updates events
+        request_body:
+          type: object
+          properties:
+            data:
+              type: object
+              description: Event payload
+        responses:
+          200:
+            description: Event broadcasted to WebSocket clients
+            schema:
+              type: object
+              properties:
+                status:
+                  type: string
+                  example: "broadcasted"
+                clients_notified:
+                  type: integer
+                  example: 5
+
+    event_subscriptions:
+      - pubsubname: kafka-pubsub
+        topic: task-updates
+        route: /events/task-update
+
+  # ============================================================================
+  # Service: Frontend
+  # ============================================================================
+  frontend:
+    name: frontend
+    description: Next.js 16+ frontend application
+    base_url: http://frontend:3000
+    dapr_app_id: frontend
+
+    endpoints:
+      GET /health:
+        description: Health check endpoint
+        responses:
+          200:
+            description: Service is healthy
+
+      GET /:
+        description: Main application page
+        responses:
+          200:
+            description: HTML page
+
+# ============================================================================
+# Service-to-Service Communication Patterns
+# ============================================================================
+communication_patterns:
+  event_driven:
+    description: Primary pattern for asynchronous communication
+    mechanism: Dapr Pub/Sub via Kafka
+    use_cases:
+      - Task CRUD operations → Event consumers
+      - Reminder scheduling → Notification delivery
+      - Task completion → Recurring task creation
+      - All operations → Audit logging
+      - Task updates → WebSocket broadcasting
+
+  request_response:
+    description: Synchronous communication via Dapr Service Invocation
+    mechanism: Dapr Service Invocation HTTP API
+    use_cases:
+      - Frontend → Backend API calls (via Dapr proxy)
+      - Microservices → Backend for database queries (if needed)
+    example: |
+      # Frontend calls backend via Dapr
+      POST http://localhost:3500/v1.0/invoke/backend-service/method/api/tasks
+
+      # Dapr routes to backend-service:8000/api/tasks
+
+  callback:
+    description: Dapr Jobs API callback pattern
+    mechanism: HTTP POST from Dapr to application endpoint
+    use_cases:
+      - Dapr Jobs → Backend /api/reminders/callback
+
+# ============================================================================
+# Authentication and Authorization
+# ============================================================================
+authentication:
+  mechanism: JWT tokens
+  flow: |
+    1. User logs in via frontend
+    2. Backend issues JWT token
+    3. Frontend includes JWT in Authorization header for all requests
+    4. Backend middleware verifies JWT and extracts user_id
+    5. All operations filtered by user_id
+
+  jwt_structure:
+    header:
+      alg: HS256
+      typ: JWT
+    payload:
+      user_id: string (UUID)
+      email: string
+      exp: number (Unix timestamp)
+      iat: number (Unix timestamp)
+
+  microservices_authentication:
+    note: |
+      Event consumers do not require JWT authentication for event processing
+      (events already contain user_id from authenticated source).
+      WebSocket service requires JWT for client connections.
+
+# ============================================================================
+# Error Handling
+# ============================================================================
+error_responses:
+  standard_format:
+    type: object
+    properties:
+      error:
+        type: string
+        description: Error message
+      code:
+        type: string
+        description: Error code
+      details:
+        type: object
+        description: Additional error details
+
+  http_status_codes:
+    200: Success
+    201: Created
+    400: Bad Request (invalid input)
+    401: Unauthorized (missing or invalid JWT)
+    403: Forbidden (insufficient permissions)
+    404: Not Found
+    500: Internal Server Error
+    503: Service Unavailable
+
+# ============================================================================
+# Health Check Configuration
+# ============================================================================
+health_checks:
+  liveness_probe:
+    endpoint: /health
+    initial_delay_seconds: 10
+    period_seconds: 10
+    timeout_seconds: 5
+    failure_threshold: 3
+
+  readiness_probe:
+    endpoint: /ready
+    initial_delay_seconds: 5
+    period_seconds: 5
+    timeout_seconds: 3
+    failure_threshold: 3
+
+# ============================================================================
+# Resource Limits
+# ============================================================================
+resource_limits:
+  backend-service:
+    cpu_request: 500m
+    cpu_limit: 1000m
+    memory_request: 512Mi
+    memory_limit: 1Gi
+
+  notification-service:
+    cpu_request: 100m
+    cpu_limit: 200m
+    memory_request: 128Mi
+    memory_limit: 256Mi
+
+  recurring-task-service:
+    cpu_request: 100m
+    cpu_limit: 200m
+    memory_request: 128Mi
+    memory_limit: 256Mi
+
+  audit-service:
+    cpu_request: 100m
+    cpu_limit: 200m
+    memory_request: 128Mi
+    memory_limit: 256Mi
+
+  websocket-service:
+    cpu_request: 100m
+    cpu_limit: 200m
+    memory_request: 128Mi
+    memory_limit: 256Mi
+
+  frontend:
+    cpu_request: 200m
+    cpu_limit: 400m
+    memory_request: 256Mi
+    memory_limit: 512Mi

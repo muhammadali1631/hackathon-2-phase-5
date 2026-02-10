@@ -1,0 +1,172 @@
+# Oracle OKE-specific values for todo-app
+# This file overrides default values for Oracle Kubernetes Engine deployment
+
+# Global settings
+global:
+  domain: todo-app.example.com  # Replace with your actual domain
+
+# Dapr configuration - ENABLED for OKE
+dapr:
+  enabled: true
+  kafka:
+    bootstrapUrl: "REPLACE_WITH_REDPANDA_BOOTSTRAP_URL"  # Update with actual Redpanda Cloud URL
+
+# Frontend configuration
+frontend:
+  enabled: true
+  replicaCount: 2  # Higher availability on OKE
+
+  image:
+    repository: ghcr.io/YOUR_ORG/todo-frontend  # Replace with your registry
+    tag: latest
+    pullPolicy: Always
+
+  resources:
+    requests:
+      memory: "256Mi"
+      cpu: "200m"
+    limits:
+      memory: "512Mi"
+      cpu: "500m"
+
+# Backend configuration
+backend:
+  enabled: true
+  replicaCount: 2  # Higher availability on OKE
+
+  image:
+    repository: ghcr.io/YOUR_ORG/todo-backend  # Replace with your registry
+    tag: latest
+    pullPolicy: Always
+
+  resources:
+    requests:
+      memory: "512Mi"
+      cpu: "500m"
+    limits:
+      memory: "1Gi"
+      cpu: "1000m"
+
+# Microservices configuration
+notification:
+  enabled: true
+  replicaCount: 1
+  image:
+    repository: ghcr.io/YOUR_ORG/todo-notification-service
+    tag: latest
+    pullPolicy: Always
+  resources:
+    requests:
+      memory: "128Mi"
+      cpu: "100m"
+    limits:
+      memory: "256Mi"
+      cpu: "200m"
+
+recurring:
+  enabled: true
+  replicaCount: 1
+  image:
+    repository: ghcr.io/YOUR_ORG/todo-recurring-service
+    tag: latest
+    pullPolicy: Always
+  resources:
+    requests:
+      memory: "128Mi"
+      cpu: "100m"
+    limits:
+      memory: "256Mi"
+      cpu: "200m"
+
+audit:
+  enabled: true
+  replicaCount: 1
+  image:
+    repository: ghcr.io/YOUR_ORG/todo-audit-service
+    tag: latest
+    pullPolicy: Always
+  resources:
+    requests:
+      memory: "128Mi"
+      cpu: "100m"
+    limits:
+      memory: "256Mi"
+      cpu: "200m"
+
+websocket:
+  enabled: true
+  replicaCount: 1
+  image:
+    repository: ghcr.io/YOUR_ORG/todo-websocket-service
+    tag: latest
+    pullPolicy: Always
+  resources:
+    requests:
+      memory: "128Mi"
+      cpu: "100m"
+    limits:
+      memory: "256Mi"
+      cpu: "200m"
+
+# Ingress configuration for OKE
+ingress:
+  enabled: true
+  className: nginx
+  annotations:
+    nginx.ingress.kubernetes.io/rewrite-target: /
+    nginx.ingress.kubernetes.io/ssl-redirect: "false"
+    cert-manager.io/cluster-issuer: "letsencrypt-prod"  # If using cert-manager
+  hosts:
+    - host: todo-app.example.com  # Replace with your domain
+      paths:
+        - path: /api
+          pathType: Prefix
+          backend: backend
+        - path: /
+          pathType: Prefix
+          backend: frontend
+  tls:
+    - secretName: todo-app-tls
+      hosts:
+        - todo-app.example.com
+
+# Secrets - DO NOT commit actual values
+# Provide via: helm install --set secrets.betterAuthSecret=xxx
+secrets:
+  betterAuthSecret: ""  # Provide via --set or external secrets
+  cohereApiKey: ""      # Provide via --set or external secrets
+  databaseUrl: ""       # Provide via --set or external secrets
+
+# Security context for OKE
+securityContext:
+  runAsNonRoot: true
+  runAsUser: 1001
+  fsGroup: 1001
+
+# Update strategy for zero-downtime deployments
+updateStrategy:
+  type: RollingUpdate
+  rollingUpdate:
+    maxSurge: 1
+    maxUnavailable: 0
+
+# Node selector for OKE
+nodeSelector: {}
+  # oci.oraclecloud.com/node-pool: "pool1"
+
+# Tolerations for OKE
+tolerations: []
+
+# Affinity for high availability
+affinity:
+  podAntiAffinity:
+    preferredDuringSchedulingIgnoredDuringExecution:
+      - weight: 100
+        podAffinityTerm:
+          labelSelector:
+            matchExpressions:
+              - key: app.kubernetes.io/name
+                operator: In
+                values:
+                  - todo-app
+          topologyKey: kubernetes.io/hostname

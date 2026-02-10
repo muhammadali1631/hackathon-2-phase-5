@@ -1,0 +1,22 @@
+apiVersion: dapr.io/v1alpha1
+kind: Component
+metadata:
+  name: statestore-postgresql
+  namespace: default
+spec:
+  type: state.postgresql
+  version: v1
+  metadata:
+  - name: connectionString
+    secretKeyRef:
+      name: database-secrets
+      key: connection-string
+  - name: tableName
+    value: "dapr_state"
+  - name: metadataTableName
+    value: "dapr_state_metadata"
+  - name: timeoutInSeconds
+    value: "30"
+scopes:
+- backend-service
+- audit-service
